@@ -90,7 +90,7 @@ func (r *Raft) Transition(event Event) {
 	case *Follower:
 		st.transition(r, event)
 	case *Candidate:
-		// TODO: st.transition(r, event), once candidate.go defines it.
+		st.transition(r, event)
 	case *Leader:
 		// TODO: st.transition(r, event), once leader.go defines it.
 	}

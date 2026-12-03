@@ -17,7 +17,7 @@ func (st *Follower) transition(r *Raft, event Event) {
 	case Tick:
 		st.TicksUntilElection--
 		if st.TicksUntilElection <= 0 {
-			// TODO: r.becomeCandidate(), once candidate.go defines it.
+			r.becomeCandidate()
 		}
 	case MessageReceived:
 		// TODO(human): "Respond to RPCs from candidates and leaders". Apply the receiver rules for RequestVote and
@@ -27,7 +27,8 @@ func (st *Follower) transition(r *Raft, event Event) {
 }
 
 // becomeFollower is "convert to follower" from the All Servers and Candidates rules in Figure 2 of the
-// [Raft paper](https://raft.github.io/raft.pdf).
+// [Raft paper](https://raft.github.io/raft.pdf). It replaces r.ServerState, so a caller must not touch its old state
+// value afterwards.
 func (r *Raft) becomeFollower() {
 	// TODO: set r.ServerState to a new &Follower{} with TicksUntilElection drawn from r.drawElectionTicks().
 }

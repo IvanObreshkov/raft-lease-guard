@@ -5,6 +5,34 @@ import raftpb "github.com/IvanObreshkov/raft-lease-guard/internal/raft/proto"
 // ServerID is the ID of a server in the cluster
 type ServerID uint64
 
+// ServerSet is a set of servers. It is a map with empty values, which is how we define a set in Go.
+type ServerSet map[ServerID]struct{}
+
+// NewServerSet returns a set holding ids.
+func NewServerSet(ids ...ServerID) ServerSet {
+	set := make(ServerSet, len(ids))
+	for _, id := range ids {
+		set.Add(id)
+	}
+	return set
+}
+
+// Add puts id in the set. Adding a server that is already present changes nothing.
+func (s ServerSet) Add(id ServerID) {
+	s[id] = struct{}{}
+}
+
+// Remove deletes id from the set. Removing a server that is not present changes nothing.
+func (s ServerSet) Remove(id ServerID) {
+	delete(s, id)
+}
+
+// Contains checks if an ID is in the set
+func (s ServerSet) Contains(id ServerID) bool {
+	_, ok := s[id]
+	return ok
+}
+
 // ServerState is the state of a server at any given point: Follower, Candidate, or Leader, as per Section 5.1 from the
 // [Raft paper](https://raft.github.io/raft.pdf). The set of variants is closed to this package, and the marker method
 // has a pointer receiver, so only *Follower, *Candidate, and *Leader satisfy it.
@@ -13,12 +41,6 @@ type ServerID uint64
 type ServerState interface {
 	isServerState()
 }
-
-// Candidate is a server running an election for CurrentTerm, as per Section 5.2 from the
-// [Raft paper](https://raft.github.io/raft.pdf).
-type Candidate struct{}
-
-func (*Candidate) isServerState() {}
 
 // raftVolatileStateLeader is the non-persisted state of a Leader Raft server, it is reinitialized after an election
 type raftVolatileStateLeader struct {
@@ -60,3 +82,9 @@ func (MessageReceived) isEvent() {}
 type Tick struct{}
 
 func (Tick) isEvent() {}
+
+type transitionResult struct {
+	NewServerState ServerState
+	ToBePersisted  RaftPersistedState
+	ToBeExec       IOOp[]
+}
