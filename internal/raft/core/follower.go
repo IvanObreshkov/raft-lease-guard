@@ -23,18 +23,18 @@ type FollowerNextState interface {
 func (Follower) isFollowerNextState()  {}
 func (Candidate) isFollowerNextState() {}
 
-// transition is the Followers box of Figure 2 from the [Raft paper](https://raft.github.io/raft.pdf).
-func (st Follower) transition(r Raft, event Event) (FollowerNextState, []IOOp) {
+// transitionFromFollower is the Followers box of Figure 2 from the [Raft paper](https://raft.github.io/raft.pdf).
+func (r *Raft) transitionFromFollower(st Follower, event Event) (FollowerNextState, []IOOp) {
 	switch ev := event.(type) {
 	case ElectionTimeout:
-		return startElection(r, st.RaftPersistedState, st.RaftVolatileState)
+		return r.startElection(st.RaftPersistedState, st.RaftVolatileState)
 
 	case MessageReceived:
 		switch payload := ev.Message.Payload.(type) {
 		case *raftpb.RaftMessage_RequestVote:
 			// 1. Reply false if term < currentTerm (§5.1).
 			if ev.Message.Term < st.CurrentTerm {
-				return st, []IOOp{requestVoteResponse(r.SelfID, ev.Message.From, st.CurrentTerm, false)}
+				return st, []IOOp{requestVoteResponse(r.selfID, ev.Message.From, st.CurrentTerm, false)}
 			}
 
 			// 2. If votedFor is null or candidateId, and candidate's log is at least as up-to-date as receiver's log,
@@ -54,11 +54,11 @@ func (st Follower) transition(r Raft, event Event) (FollowerNextState, []IOOp) {
 				}, []IOOp{
 					PersistState{State: persisted},
 					ResetElectionTimer{},
-					requestVoteResponse(r.SelfID, ev.Message.From, st.CurrentTerm, true),
+					requestVoteResponse(r.selfID, ev.Message.From, st.CurrentTerm, true),
 				}
 			}
 
-			return st, []IOOp{requestVoteResponse(r.SelfID, ev.Message.From, st.CurrentTerm, false)}
+			return st, []IOOp{requestVoteResponse(r.selfID, ev.Message.From, st.CurrentTerm, false)}
 
 		case *raftpb.RaftMessage_AppendEntries:
 			// TODO: Impl when we get to Log Replication
@@ -87,7 +87,7 @@ func convertToFollower(state RaftState, newTerm uint64) (Follower, []IOOp) {
 		// Already a follower; only updates term and clears VotedFor.
 
 	case Candidate:
-		// Reverts to follower; election timer is already running.
+		// No timer change (only Leader stops the election timer and runs a heartbeat timer).
 
 	case Leader:
 		ioOps = append(ioOps, StopHeartbeatTimer{}, ResetElectionTimer{})

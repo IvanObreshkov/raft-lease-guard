@@ -33,16 +33,6 @@ func (s ServerSet) Contains(id ServerID) bool {
 	return ok
 }
 
-// RaftState is the complete state of a Raft server at any given point: Follower, Candidate, or Leader, as per
-// Section 5.1 and Figure 2 from the [Raft paper](https://raft.github.io/raft.pdf).
-//
-//sumtype:decl
-type RaftState interface {
-	isRaftState()
-	persistedState() RaftPersistedState
-	volatileState() RaftVolatileState
-}
-
 // raftVolatileStateLeader is the non-persisted state of a Leader Raft server, it is reinitialized after an election
 type raftVolatileStateLeader struct {
 	// NextIndex is, for each server, index of the next log entry to send to that server (initialized to leader last

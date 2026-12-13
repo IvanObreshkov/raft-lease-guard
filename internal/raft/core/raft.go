@@ -1,4 +1,3 @@
-// Package core is the Raft state machine without any I/O: it consumes Events and mutates its state in place.
 package core
 
 // RaftPersistedState is the state of a Raft server persisted on stable storage before responding to RPCs
@@ -33,53 +32,73 @@ type RaftVolatileState struct {
 
 func (v RaftVolatileState) volatileState() RaftVolatileState { return v }
 
-// Raft is the consensus core. It performs no I/O and owns no timers: Transition applies an event and returns the
-// IOOps for the Server to execute.
-type Raft struct {
-	SelfID ServerID
-	Peers  ServerSet
-	// State is the current state of the server: Follower, Candidate, or Leader, as per Section 5.1 from the
-	// [Raft paper](https://raft.github.io/raft.pdf). It is never nil: a server starts as a Follower, as per Section 5.2.
-	State RaftState
+// RaftState is a server's current state: Follower, Candidate, or Leader (§5.1).
+//
+//sumtype:decl
+type RaftState interface {
+	isRaftState()
+	persistedState() RaftPersistedState
+	volatileState() RaftVolatileState
 }
 
-// NewRaft returns a server that starts as a Follower, as per Section 5.2 from the
-// [Raft paper](https://raft.github.io/raft.pdf).
+// Raft is the sans-I/O Raft state machine.
+type Raft struct {
+	selfID ServerID
+	peers  ServerSet // excludes selfID
+	state  RaftState
+}
+
+// NewRaft returns a Raft server starting as a Follower (§5.2).
 func NewRaft(selfID ServerID, peers ServerSet) Raft {
+	otherPeers := NewServerSet()
+	for id := range peers {
+		if id != selfID {
+			otherPeers.Add(id)
+		}
+	}
+
 	return Raft{
-		SelfID: selfID,
-		Peers:  peers,
-		State: Follower{
+		selfID: selfID,
+		peers:  otherPeers,
+		state: Follower{
 			RaftPersistedState: RaftPersistedState{Log: NewLog()},
 		},
 	}
 }
 
-// Transition applies event to this server, as per the Rules for Servers in Figure 2 from the
-// [Raft paper](https://raft.github.io/raft.pdf). It mutates the state in place and performs no I/O, so the only caller
-// may be the single goroutine that owns this Raft.
-func (r *Raft) Transition(event Event) []IOOp {
-	var ioOps []IOOp
+func (r *Raft) majority() int {
+	total := len(r.peers) + 1
 
+	return total/2 + 1
+}
+
+// Transition applies event per Figure 2 (Rules for Servers) and returns the IOOps to execute in order.
+// Must be called from a single goroutine (e.g. Server's main loop).
+func (r *Raft) Transition(event Event) []IOOp {
 	// All Servers (§5.1): if RPC request or response contains term T > currentTerm,
 	// set currentTerm = T and immediately convert to follower before handling the message.
-	if ev, ok := event.(MessageReceived); ok && ev.Message.Term > r.State.persistedState().CurrentTerm {
-		var stepDownOps []IOOp
-		r.State, stepDownOps = convertToFollower(r.State, ev.Message.Term)
-		ioOps = append(ioOps, stepDownOps...)
+	var stepDownOps []IOOp
+	switch ev := event.(type) {
+	case MessageReceived:
+		if ev.Message.Term > r.state.persistedState().CurrentTerm {
+			r.state, stepDownOps = convertToFollower(r.state, ev.Message.Term)
+		}
+
+	case ElectionTimeout, HeartbeatTimeout:
+		// no-op
 	}
 
 	var stepOps []IOOp
-	switch st := r.State.(type) {
+	switch st := r.state.(type) {
 	case Follower:
-		r.State, stepOps = st.transition(*r, event)
+		r.state, stepOps = r.transitionFromFollower(st, event)
 
 	case Candidate:
-		r.State, stepOps = st.transition(*r, event)
+		r.state, stepOps = r.transitionFromCandidate(st, event)
 
 	case Leader:
-		// TODO: r.State, stepOps = st.transition(*r, event), once leader.go defines it.
+		// TODO: r.state, stepOps = r.transitionFromLeader(st, event), once leader.go defines it.
 	}
 
-	return append(ioOps, stepOps...)
+	return append(stepDownOps, stepOps...)
 }

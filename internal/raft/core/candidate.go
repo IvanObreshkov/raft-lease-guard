@@ -28,34 +28,37 @@ func (Follower) isCandidateNextState()  {}
 func (Candidate) isCandidateNextState() {}
 func (Leader) isCandidateNextState()    {}
 
-// transition is the Candidates box of Figure 2 from the [Raft paper](https://raft.github.io/raft.pdf).
-func (c Candidate) transition(r Raft, event Event) (CandidateNextState, []IOOp) {
-	switch event.(type) {
+// transitionFromCandidate is the Candidates box of Figure 2 from the [Raft paper](https://raft.github.io/raft.pdf).
+func (r *Raft) transitionFromCandidate(c Candidate, event Event) (CandidateNextState, []IOOp) {
+	switch ev := event.(type) {
 	case ElectionTimeout:
-		return startElection(r, c.RaftPersistedState, c.RaftVolatileState)
+		return r.startElection(c.RaftPersistedState, c.RaftVolatileState)
+
+	case MessageReceived:
+		switch ev.Message.Payload.(type) {
+		case *raftpb.RaftMessage_RequestVoteResponse:
+			//TODO
+		}
 	}
 
 	return c, nil
 }
 
 // startElection implements "On conversion to candidate, start election" from Figure 2 of the Raft paper.
-func startElection(r Raft, persisted RaftPersistedState, volatile RaftVolatileState) (Candidate, []IOOp) {
+func (r *Raft) startElection(persisted RaftPersistedState, volatile RaftVolatileState) (Candidate, []IOOp) {
+	votedFor := r.selfID
 	nextPersisted := RaftPersistedState{
 		CurrentTerm: persisted.CurrentTerm + 1,
-		VotedFor:    &r.SelfID,
+		VotedFor:    &votedFor,
 		Log:         persisted.Log,
 	}
 
 	ioOps := []IOOp{PersistState{State: nextPersisted}, ResetElectionTimer{}}
 
-	for peer := range r.Peers {
-		if peer == r.SelfID {
-			continue
-		}
-
+	for peer := range r.peers {
 		ioOps = append(ioOps, SendRPC{
 			Message: &raftpb.RaftMessage{
-				From: uint64(r.SelfID),
+				From: uint64(r.selfID),
 				To:   uint64(peer),
 				Term: nextPersisted.CurrentTerm,
 				Payload: &raftpb.RaftMessage_RequestVote{
@@ -71,6 +74,6 @@ func startElection(r Raft, persisted RaftPersistedState, volatile RaftVolatileSt
 	return Candidate{
 		RaftPersistedState: nextPersisted,
 		RaftVolatileState:  volatile,
-		VotesReceived:      NewServerSet(r.SelfID),
+		VotesReceived:      NewServerSet(r.selfID),
 	}, ioOps
 }

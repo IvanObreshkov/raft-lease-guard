@@ -3,7 +3,7 @@
 ## Coding Style
 - Always prefer **idiomatic, explicit, easy-to-read Go** that is straightforward to reason about.
 - **Avoid micro-optimizations and premature optimizations** (for example: pre-allocating slice capacities like `make([]T, 0, 2+len(...))` when a slice literal is clearer, or sorting map keys for determinism before tests/DST actually require it).
-- Keep comments short, direct, and caller-focused: omit comments that just restate a type/function name or signature, skip comments on obvious unexported helpers, and only document non-obvious invariants, contracts, or Raft paper references.
+- Keep comments short, direct, and caller-focused: omit comments that restate a name or signature, skip comments on obvious unexported helpers, and focus on *why* a design choice exists, *how* callers must use it, non-obvious invariants, or Raft paper references.
 - Prefer flat, linear control flow over unnecessary inline closures or extra abstraction layers.
 - In `switch` statements with multi-line cases, put a blank line before each subsequent `case` for readability.
 
