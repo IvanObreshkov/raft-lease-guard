@@ -79,28 +79,54 @@ type MessageReceived struct {
 
 func (MessageReceived) isEvent() {}
 
-// Tick reports that one TickInterval of real time has passed. The core measures every timeout in Ticks and keeps no
-// clock of its own.
-type Tick struct{}
+// ElectionTimeout reports that the election timer elapsed without hearing from a leader or granting a vote.
+type ElectionTimeout struct{}
 
-func (Tick) isEvent() {}
+func (ElectionTimeout) isEvent() {}
 
+// HeartbeatTimeout reports that the leader's heartbeat timer elapsed and it is time to send heartbeats.
+type HeartbeatTimeout struct{}
+
+func (HeartbeatTimeout) isEvent() {}
+
+// IOOp is a side effect requested by the state machine. The caller must execute ops in order
+// (in particular, PersistState before any SendRPC that follows it).
+//
+//sumtype:decl
 type IOOp interface {
 	isIOOp()
 }
 
+// SendRPC instructs the caller to send Message to the peer identified by Message.To.
 type SendRPC struct {
 	Message *raftpb.RaftMessage
 }
 
 func (SendRPC) isIOOp() {}
 
+// PersistState instructs the caller to write State to durable storage before sending subsequent RPCs.
 type PersistState struct {
 	State RaftPersistedState
 }
 
 func (PersistState) isIOOp() {}
 
+// ResetElectionTimer instructs the caller to (re)start the election timer with a fresh randomized timeout.
 type ResetElectionTimer struct{}
 
 func (ResetElectionTimer) isIOOp() {}
+
+// StopElectionTimer instructs the caller to stop the election timer (emitted when becoming Leader).
+type StopElectionTimer struct{}
+
+func (StopElectionTimer) isIOOp() {}
+
+// ResetHeartbeatTimer instructs the caller to (re)start the heartbeat timer for the next heartbeat interval.
+type ResetHeartbeatTimer struct{}
+
+func (ResetHeartbeatTimer) isIOOp() {}
+
+// StopHeartbeatTimer instructs the caller to stop the heartbeat timer (emitted when stepping down from Leader).
+type StopHeartbeatTimer struct{}
+
+func (StopHeartbeatTimer) isIOOp() {}

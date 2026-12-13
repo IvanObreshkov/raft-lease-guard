@@ -1,11 +1,6 @@
 // Package core is the Raft state machine without any I/O: it consumes Events and mutates its state in place.
 package core
 
-import (
-	"errors"
-	"fmt"
-)
-
 // RaftPersistedState is the state of a Raft server persisted on stable storage before responding to RPCs
 // See: Figure 2 from the [Raft paper](https://raft.github.io/raft.pdf)
 type RaftPersistedState struct {
@@ -34,45 +29,26 @@ type RaftVolatileState struct {
 	LastApplied uint64
 }
 
-// ElectionTicksDraw returns how many Ticks a new Follower or Candidate waits before starting an election. The result
-// must be greater than 0. The Server supplies a random draw from [electionTicks, 2*electionTicks), as per Section 5.2
-// from the [Raft paper](https://raft.github.io/raft.pdf).
-type ElectionTicksDraw func() int
-
-// Raft is the consensus core. It performs no I/O and reads no clock of its own: Transition mutates this state in place
-// in response to the events the Server feeds it.
+// Raft is the consensus core. It performs no I/O and owns no timers: Transition applies an event and returns the
+// IOOps for the Server to execute.
 type Raft struct {
 	SelfID ServerID
 	Peers  ServerSet
 	// State is the current state of the server: *Follower, *Candidate, or *Leader, as per Section 5.1 from the
 	// [Raft paper](https://raft.github.io/raft.pdf). It is never nil: a server starts as a Follower, as per Section 5.2.
 	State RaftState
-	// drawElectionTicks is the only source of election timeouts. The core holds no random source of its own.
-	drawElectionTicks ElectionTicksDraw
-	// heartbeatTicks is how many Ticks a Leader lets pass between heartbeats. Always greater than 0.
-	heartbeatTicks int
 }
 
 // NewRaft returns a server that starts as a Follower, as per Section 5.2 from the
-// [Raft paper](https://raft.github.io/raft.pdf), with its first election timeout already drawn. It rejects a nil draw
-// and a non-positive heartbeatTicks here, because either would otherwise surface as a leader or follower that never
-// times out.
-func NewRaft(drawElectionTicks ElectionTicksDraw, heartbeatTicks int) (*Raft, error) {
-	if drawElectionTicks == nil {
-		return nil, errors.New("drawElectionTicks must not be nil")
-	}
-	if heartbeatTicks <= 0 {
-		return nil, fmt.Errorf("heartbeatTicks must be greater than 0, got %d", heartbeatTicks)
-	}
-	r := &Raft{
+// [Raft paper](https://raft.github.io/raft.pdf).
+func NewRaft(selfID ServerID, peers ServerSet) Raft {
+	return Raft{
+		SelfID: selfID,
+		Peers:  peers,
 		State: &Follower{
 			RaftPersistedState: RaftPersistedState{Log: NewLog()},
-			TicksUntilElection: drawElectionTicks(),
 		},
-		drawElectionTicks: drawElectionTicks,
-		heartbeatTicks:    heartbeatTicks,
 	}
-	return r, nil
 }
 
 // Transition applies event to this server, as per the Rules for Servers in Figure 2 from the

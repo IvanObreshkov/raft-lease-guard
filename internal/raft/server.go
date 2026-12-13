@@ -1,67 +1,85 @@
-// Package raft wraps core in the I/O it needs: a clock, a transport, and the goroutine that drives them.
 package raft
 
 import (
 	"context"
+	"fmt"
+	"math/rand/v2"
 	"time"
 
 	"github.com/IvanObreshkov/raft-lease-guard/internal/raft/core"
-	raftpb "github.com/IvanObreshkov/raft-lease-guard/internal/raft/proto"
 )
 
-// Server is the I/O shell around core.Raft: it owns the clock, the transport, and the single goroutine that feeds events
-// to Transition. Keeping the I/O here is what leaves the core pure.
-type Server struct {
-	// Raft is the consensus core this server drives. Only the main loop calls into it, which is what makes it safe for
-	// Transition to mutate the state without locking.
-	Raft *core.Raft
-	// TickInterval is the real-time length of one core.Tick. Every timeout in the core is a count of Ticks, so this is
-	// the one place that decides how long ElectionTicks and HeartbeatTicks really take.
-	TickInterval time.Duration
-	Transport    Transport
+type ServerConfig struct {
+	ElectionTimeoutMin time.Duration
+	ElectionTimeoutMax time.Duration
+	HeartbeatTimeout   time.Duration
 }
 
-// mainLoop drives the core from a single goroutine: it turns whatever happens into a core.Event and hands it to
-// Transition. Nothing else may call Transition, which is what makes mutating the state without a lock safe. It returns
-// once ctx is cancelled.
+// Server runs a Raft node over a Transport.
+type Server struct {
+	raft               core.Raft
+	electionTimeoutMin time.Duration
+	electionTimeoutMax time.Duration
+	heartbeatTimeout   time.Duration
+	transport          Transport
+}
+
+func NewServer(r core.Raft, transport Transport, cfg ServerConfig) (*Server, error) {
+	if cfg.ElectionTimeoutMin <= 0 {
+		return nil, fmt.Errorf("ElectionTimeoutMin must be greater than 0, got %s", cfg.ElectionTimeoutMin)
+	}
+	if cfg.ElectionTimeoutMax < cfg.ElectionTimeoutMin {
+		return nil, fmt.Errorf("ElectionTimeoutMax (%s) must be >= ElectionTimeoutMin (%s)", cfg.ElectionTimeoutMax, cfg.ElectionTimeoutMin)
+	}
+	if cfg.HeartbeatTimeout <= 0 {
+		return nil, fmt.Errorf("HeartbeatTimeout must be greater than 0, got %s", cfg.HeartbeatTimeout)
+	}
+
+	return &Server{
+		raft:               r,
+		electionTimeoutMin: cfg.ElectionTimeoutMin,
+		electionTimeoutMax: cfg.ElectionTimeoutMax,
+		heartbeatTimeout:   cfg.HeartbeatTimeout,
+		transport:          transport,
+	}, nil
+}
+
+// randomBetween returns a random duration in [min, max] (inclusive).
+func randomBetween(min, max time.Duration) time.Duration {
+	return min + rand.N(max-min+1)
+}
+
 func (s *Server) mainLoop(ctx context.Context) {
-	ticker := time.NewTicker(s.TickInterval)
-	defer ticker.Stop()
+	electionTimer := time.NewTimer(randomBetween(s.electionTimeoutMin, s.electionTimeoutMax))
+	defer electionTimer.Stop()
 
 	for {
+		var event core.Event
 		select {
-		case <-ticker.C:
-			// TODO: We should have a way to reset the timer
-			//  and to exec the IOOps
-			ioOps := s.Raft.Transition(core.Tick{})
-			for _, op := range ioOps {
-				switch op := op.(type) {
-				case core.PersistState:
-					persist(op.State)
-				case core.ResetElectionTimer:
-					ticker.Reset()
-					// Basically pattern match by the type of RPC
-				case core.SendRPC{
-					RequestVote
-				}:
-
-					//TODO: I have to pattern match by the type of RaftState because if State=Candidate
-					// we should send a RequestVote to all peers
-					if s.Raft.State.(type) == Candidate:
-						for _, peer := range s.Transport
-						s.Transport.Dispatch(context.Background(), &raftpb.RaftMessage{
-							From:    s.Raft.SelfID,
-							To:      peerID,
-							Term:    s.Raft.State.CurrentTerm,
-							Payload: raftpb.RequestVoteRequest{...},
-						})
-				case core.SendRPC{AppendEntries}:
-				}
-			}
-		case message := <-s.Transport.Inbound():
-			s.Raft.Transition(core.MessageReceived{Message: message})
+		case <-electionTimer.C:
+			event = core.ElectionTimeout{}
+		case message := <-s.transport.Inbound():
+			event = core.MessageReceived{Message: message}
 		case <-ctx.Done():
 			return
+		}
+
+		ioOps := s.raft.Transition(event)
+		for _, op := range ioOps {
+			switch op := op.(type) {
+			case core.PersistState:
+				// TODO: persist op.State to durable storage before sending any RPCs.
+			case core.SendRPC:
+				_ = s.transport.Dispatch(ctx, op.Message)
+			case core.ResetElectionTimer:
+				electionTimer.Reset(randomBetween(s.electionTimeoutMin, s.electionTimeoutMax))
+			case core.StopElectionTimer:
+				electionTimer.Stop()
+			case core.ResetHeartbeatTimer:
+				// TODO: wire heartbeat timer once Leader is implemented.
+			case core.StopHeartbeatTimer:
+				// TODO: wire heartbeat timer once Leader is implemented.
+			}
 		}
 	}
 }
