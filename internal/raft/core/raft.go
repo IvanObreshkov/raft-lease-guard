@@ -34,7 +34,7 @@ type RaftVolatileState struct {
 type Raft struct {
 	SelfID ServerID
 	Peers  ServerSet
-	// State is the current state of the server: *Follower, *Candidate, or *Leader, as per Section 5.1 from the
+	// State is the current state of the server: Follower, Candidate, or Leader, as per Section 5.1 from the
 	// [Raft paper](https://raft.github.io/raft.pdf). It is never nil: a server starts as a Follower, as per Section 5.2.
 	State RaftState
 }
@@ -45,7 +45,7 @@ func NewRaft(selfID ServerID, peers ServerSet) Raft {
 	return Raft{
 		SelfID: selfID,
 		Peers:  peers,
-		State: &Follower{
+		State: Follower{
 			RaftPersistedState: RaftPersistedState{Log: NewLog()},
 		},
 	}
@@ -60,17 +60,18 @@ func (r *Raft) Transition(event Event) []IOOp {
 	// whatever this server was a moment ago.
 
 	switch st := r.State.(type) {
-	case *Follower:
-		nextState, ioOps := st.transition(r, event)
-		// TODO: Maybe we should return nextStaTE and ioOps and apply it in the main loop
+	case Follower:
+		nextState, ioOps := st.transition(*r, event)
 		r.State = nextState
 		return ioOps
-	case *Candidate:
-		nextState, ioOps := st.transition(r, event)
+
+	case Candidate:
+		nextState, ioOps := st.transition(*r, event)
 		r.State = nextState
 		return ioOps
-	case *Leader:
-		// TODO: st.transition(r, event), once leader.go defines it.
+
+	case Leader:
+		// TODO: st.transition(*r, event), once leader.go defines it.
 	}
 	return nil
 }

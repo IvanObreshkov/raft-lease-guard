@@ -33,9 +33,8 @@ func (s ServerSet) Contains(id ServerID) bool {
 	return ok
 }
 
-// RaftState is the complete state of a Raft server at any given point: *Follower, *Candidate, or *Leader, as per
-// Section 5.1 and Figure 2 from the [Raft paper](https://raft.github.io/raft.pdf). The set of variants is closed to
-// this package, and the marker method has a pointer receiver, so only *Follower, *Candidate, and *Leader satisfy it.
+// RaftState is the complete state of a Raft server at any given point: Follower, Candidate, or Leader, as per
+// Section 5.1 and Figure 2 from the [Raft paper](https://raft.github.io/raft.pdf).
 //
 //sumtype:decl
 type RaftState interface {
@@ -60,7 +59,7 @@ type Leader struct {
 	raftVolatileStateLeader
 }
 
-func (*Leader) isRaftState() {}
+func (Leader) isRaftState() {}
 
 // Event is one input to the state machine: a message that arrived from another server, or one tick of the clock. The
 // set of variants is closed to this package, so a type switch in Transition covers every input there is.

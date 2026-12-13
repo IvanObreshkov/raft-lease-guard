@@ -9,10 +9,10 @@ type Follower struct {
 	RaftVolatileState
 }
 
-func (*Follower) isRaftState() {}
+func (Follower) isRaftState() {}
 
-// FollowerNextState is the subset of RaftState a Follower may transition into: it either stays a *Follower or becomes
-// a *Candidate (never a *Leader), as per Figure 4 from the [Raft paper](https://raft.github.io/raft.pdf).
+// FollowerNextState is the subset of RaftState a Follower may transition into: it either stays a Follower or becomes
+// a Candidate (never a Leader), as per Figure 4 from the [Raft paper](https://raft.github.io/raft.pdf).
 //
 //sumtype:decl
 type FollowerNextState interface {
@@ -20,42 +20,14 @@ type FollowerNextState interface {
 	isFollowerNextState()
 }
 
-func (*Follower) isFollowerNextState()  {}
-func (*Candidate) isFollowerNextState() {}
+func (Follower) isFollowerNextState()  {}
+func (Candidate) isFollowerNextState() {}
 
 // transition is the Followers box of Figure 2 from the [Raft paper](https://raft.github.io/raft.pdf).
-func (st *Follower) transition(r *Raft, event Event) (FollowerNextState, []IOOp) {
+func (st Follower) transition(r Raft, event Event) (FollowerNextState, []IOOp) {
 	switch ev := event.(type) {
 	case ElectionTimeout:
-		persisted := RaftPersistedState{
-			CurrentTerm: st.CurrentTerm + 1,
-			VotedFor:    &r.SelfID,
-			Log:         st.Log,
-		}
-
-		ioOps := []IOOp{PersistState{State: persisted}, ResetElectionTimer{}}
-
-		for peer := range r.Peers {
-			if peer == r.SelfID {
-				continue
-			}
-
-			ioOps = append(ioOps, SendRPC{
-				Message: &raftpb.RaftMessage{
-					From: uint64(r.SelfID),
-					To:   uint64(peer),
-					Term: persisted.CurrentTerm,
-					Payload: &raftpb.RaftMessage_RequestVote{
-						RequestVote: &raftpb.RequestVoteRequest{
-							LastLogIndex: persisted.Log.LastIndex(),
-							LastLogTerm:  persisted.Log.LastTerm(),
-						},
-					},
-				},
-			})
-		}
-
-		return newCandidate(persisted, st.RaftVolatileState, r.SelfID), ioOps
+		return startElection(r, st.RaftPersistedState, st.RaftVolatileState)
 
 	case MessageReceived:
 		switch payload := ev.Message.Payload.(type) {
@@ -76,7 +48,7 @@ func (st *Follower) transition(r *Raft, event Event) (FollowerNextState, []IOOp)
 					Log:         st.Log,
 				}
 
-				return &Follower{
+				return Follower{
 					RaftPersistedState: persisted,
 					RaftVolatileState:  st.RaftVolatileState,
 				}, []IOOp{
