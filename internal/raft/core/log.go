@@ -25,3 +25,12 @@ func (l Log) LastIndex() uint64 {
 func (l Log) LastTerm() uint64 {
 	return l.entries[len(l.entries)-1].Term
 }
+
+// isUpToDate reports whether a candidate's log (ending at lastIndex, lastTerm) is at least as up-to-date as this log (§5.4.1).
+func (l Log) isUpToDate(lastIndex, lastTerm uint64) bool {
+	if lastTerm != l.LastTerm() {
+		return lastTerm > l.LastTerm()
+	}
+
+	return lastIndex >= l.LastIndex()
+}

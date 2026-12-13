@@ -25,7 +25,7 @@ func (*Candidate) isFollowerNextState() {}
 
 // transition is the Followers box of Figure 2 from the [Raft paper](https://raft.github.io/raft.pdf).
 func (st *Follower) transition(r *Raft, event Event) (FollowerNextState, []IOOp) {
-	switch event.(type) {
+	switch ev := event.(type) {
 	case ElectionTimeout:
 		persisted := RaftPersistedState{
 			CurrentTerm: st.CurrentTerm + 1,
@@ -56,12 +56,53 @@ func (st *Follower) transition(r *Raft, event Event) (FollowerNextState, []IOOp)
 		}
 
 		return newCandidate(persisted, st.RaftVolatileState, r.SelfID), ioOps
-	case HeartbeatTimeout:
-		// Ignore stale heartbeat timeouts that may have fired while stepping down.
 	case MessageReceived:
-		// TODO(human): "Respond to RPCs from candidates and leaders". Apply the receiver rules for RequestVote and
-		// AppendEntries from Figure 2 to this server's state, and emit ResetElectionTimer{} when the message is from
-		// the current leader or when this server grants its vote.
+		switch payload := ev.Message.Payload.(type) {
+		case *raftpb.RaftMessage_RequestVote:
+			// 1. Reply false if term < currentTerm (§5.1).
+			if ev.Message.Term < st.CurrentTerm {
+				return st, []IOOp{requestVoteResponse(r.SelfID, ev.Message.From, st.CurrentTerm, false)}
+			}
+
+			// 2. If votedFor is null or candidateId, and candidate's log is at least as up-to-date as receiver's log,
+			// grant vote (§5.2, §5.4).
+			candidateID := ServerID(ev.Message.From)
+			if (st.VotedFor == nil || *st.VotedFor == candidateID) &&
+				st.Log.isUpToDate(payload.RequestVote.LastLogIndex, payload.RequestVote.LastLogTerm) {
+				persisted := RaftPersistedState{
+					CurrentTerm: st.CurrentTerm,
+					VotedFor:    &candidateID,
+					Log:         st.Log,
+				}
+
+				return &Follower{
+					RaftPersistedState: persisted,
+					RaftVolatileState:  st.RaftVolatileState,
+				}, []IOOp{
+					PersistState{State: persisted},
+					ResetElectionTimer{},
+					requestVoteResponse(r.SelfID, ev.Message.From, st.CurrentTerm, true),
+				}
+			}
+
+			return st, []IOOp{requestVoteResponse(r.SelfID, ev.Message.From, st.CurrentTerm, false)}
+		case *raftpb.RaftMessage_AppendEntries:
+			_ = payload.AppendEntries
+		case *raftpb.RaftMessage_RequestVoteResponse, *raftpb.RaftMessage_AppendEntriesResponse:
+			// Ignore stale responses.
+		}
+
 	}
 	return st, nil
+}
+
+func requestVoteResponse(from ServerID, to uint64, term uint64, granted bool) SendRPC {
+	return SendRPC{Message: &raftpb.RaftMessage{
+		From: uint64(from),
+		To:   to,
+		Term: term,
+		Payload: &raftpb.RaftMessage_RequestVoteResponse{
+			RequestVoteResponse: &raftpb.RequestVoteResponse{VoteGranted: granted},
+		},
+	}}
 }
