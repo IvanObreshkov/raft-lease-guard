@@ -72,6 +72,33 @@ func (st Follower) transition(r Raft, event Event) (FollowerNextState, []IOOp) {
 	return st, nil
 }
 
+// convertToFollower transitions any server state to a Follower at newTerm with VotedFor cleared (Figure 2, All Servers).
+func convertToFollower(state RaftState, newTerm uint64) (Follower, []IOOp) {
+	persisted := RaftPersistedState{
+		CurrentTerm: newTerm,
+		VotedFor:    nil,
+		Log:         state.persistedState().Log,
+	}
+
+	ioOps := []IOOp{PersistState{State: persisted}}
+
+	switch state.(type) {
+	case Follower:
+		// Already a follower; only updates term and clears VotedFor.
+
+	case Candidate:
+		// Reverts to follower; election timer is already running.
+
+	case Leader:
+		ioOps = append(ioOps, StopHeartbeatTimer{}, ResetElectionTimer{})
+	}
+
+	return Follower{
+		RaftPersistedState: persisted,
+		RaftVolatileState:  state.volatileState(),
+	}, ioOps
+}
+
 func requestVoteResponse(from ServerID, to uint64, term uint64, granted bool) SendRPC {
 	return SendRPC{Message: &raftpb.RaftMessage{
 		From: uint64(from),

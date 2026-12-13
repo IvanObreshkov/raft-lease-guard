@@ -19,6 +19,8 @@ type RaftPersistedState struct {
 	Log Log
 }
 
+func (p RaftPersistedState) persistedState() RaftPersistedState { return p }
+
 // RaftVolatileState is the non-persisted state of a Raft server, regardless of its current RaftState.
 type RaftVolatileState struct {
 	// CommitIndex is the index of highest log entry known to be committed (initialized to 0, increases monotonically)
@@ -28,6 +30,8 @@ type RaftVolatileState struct {
 	// as per Figure 2 from the [Raft paper](https://raft.github.io/raft.pdf)
 	LastApplied uint64
 }
+
+func (v RaftVolatileState) volatileState() RaftVolatileState { return v }
 
 // Raft is the consensus core. It performs no I/O and owns no timers: Transition applies an event and returns the
 // IOOps for the Server to execute.
@@ -55,23 +59,27 @@ func NewRaft(selfID ServerID, peers ServerSet) Raft {
 // [Raft paper](https://raft.github.io/raft.pdf). It mutates the state in place and performs no I/O, so the only caller
 // may be the single goroutine that owns this Raft.
 func (r *Raft) Transition(event Event) []IOOp {
-	// TODO: the All Servers rules from Figure 2. A message whose term is greater than CurrentTerm makes this server
-	// adopt that term and become a Follower before the dispatch below, so the message is then handled as a Follower
-	// whatever this server was a moment ago.
+	var ioOps []IOOp
 
+	// All Servers (§5.1): if RPC request or response contains term T > currentTerm,
+	// set currentTerm = T and immediately convert to follower before handling the message.
+	if ev, ok := event.(MessageReceived); ok && ev.Message.Term > r.State.persistedState().CurrentTerm {
+		var stepDownOps []IOOp
+		r.State, stepDownOps = convertToFollower(r.State, ev.Message.Term)
+		ioOps = append(ioOps, stepDownOps...)
+	}
+
+	var stepOps []IOOp
 	switch st := r.State.(type) {
 	case Follower:
-		nextState, ioOps := st.transition(*r, event)
-		r.State = nextState
-		return ioOps
+		r.State, stepOps = st.transition(*r, event)
 
 	case Candidate:
-		nextState, ioOps := st.transition(*r, event)
-		r.State = nextState
-		return ioOps
+		r.State, stepOps = st.transition(*r, event)
 
 	case Leader:
-		// TODO: st.transition(*r, event), once leader.go defines it.
+		// TODO: r.State, stepOps = st.transition(*r, event), once leader.go defines it.
 	}
-	return nil
+
+	return append(ioOps, stepOps...)
 }

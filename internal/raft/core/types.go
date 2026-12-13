@@ -39,6 +39,8 @@ func (s ServerSet) Contains(id ServerID) bool {
 //sumtype:decl
 type RaftState interface {
 	isRaftState()
+	persistedState() RaftPersistedState
+	volatileState() RaftVolatileState
 }
 
 // raftVolatileStateLeader is the non-persisted state of a Leader Raft server, it is reinitialized after an election
