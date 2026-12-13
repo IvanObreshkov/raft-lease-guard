@@ -13,17 +13,13 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
-// gRPCInboundTransport receives by serving peers' Send calls: nothing is called to receive, messages arrive on Inbound.
 type gRPCInboundTransport struct {
-	// Required to implement raftpb.RaftRPCServer.
 	raftpb.UnimplementedRaftRPCServer
 	grpcServer *grpc.Server
-	// inbound is read only by the main loop, keeping one goroutine the sole caller of the state machine.
-	inbound chan *raftpb.RaftMessage
+	inbound    chan *raftpb.RaftMessage
 }
 
-// Send forwards a peer's message to the main loop, blocking until the loop takes it so a busy node pushes back rather
-// than drops. The Empty only acknowledges delivery; a Raft response comes later as a separate Send to the sender.
+// Send handles incoming RaftRPC messages from peers and forwards them to the inbound channel.
 func (t *gRPCInboundTransport) Send(ctx context.Context, msg *raftpb.RaftMessage) (*emptypb.Empty, error) {
 	select {
 	case t.inbound <- msg:
@@ -33,11 +29,12 @@ func (t *gRPCInboundTransport) Send(ctx context.Context, msg *raftpb.RaftMessage
 	}
 }
 
-// Inbound is receive-only so that only the Send handler above can put messages on it.
+// Inbound returns the channel of messages received from peers.
 func (t *gRPCInboundTransport) Inbound() <-chan *raftpb.RaftMessage {
 	return t.inbound
 }
 
+// NewGRPCInboundTransport creates a gRPC server registered to receive RaftRPC messages.
 func NewGRPCInboundTransport(inboundChannelSize int) *gRPCInboundTransport {
 	transport := &gRPCInboundTransport{
 		grpcServer: grpc.NewServer(),
@@ -49,15 +46,11 @@ func NewGRPCInboundTransport(inboundChannelSize int) *gRPCInboundTransport {
 }
 
 type gRPCOutboundTransport struct {
-	// selfID lets Dispatch skip a message meant for this server instead of sending it over the network.
 	selfID core.ServerID
-	// peers holds the other servers; each connection stays idle until the first message to it.
-	peers map[core.ServerID]*grpc.ClientConn
+	peers  map[core.ServerID]*grpc.ClientConn
 }
 
-// NewGRPCOutboundTransport creates a lazy connection to each of the other servers, so a bad address only surfaces on
-// the first message to it. An address goes to grpc.NewClient and is resolved by its dns resolver, so "10.0.0.2:8080"
-// pins a host and a plain "raft-2.raft-headless:8080" follows a changing IP.
+// NewGRPCOutboundTransport creates lazy gRPC client connections for each peer address.
 func NewGRPCOutboundTransport(selfID core.ServerID, addresses map[core.ServerID]string) (*gRPCOutboundTransport, error) {
 	peers := make(map[core.ServerID]*grpc.ClientConn, len(addresses))
 	for id, address := range addresses {
@@ -72,10 +65,7 @@ func NewGRPCOutboundTransport(selfID core.ServerID, addresses map[core.ServerID]
 	return &gRPCOutboundTransport{selfID: selfID, peers: peers}, nil
 }
 
-// Dispatch sends msg to the server in its To field and waits, so it stalls the main loop for as long as the network
-// takes. A message meant for this server is skipped rather than sent, so a caller can loop over every server in the
-// cluster without filtering itself out. It errors when msg.To has no connection, which is a caller bug, and on a failed
-// delivery, which is safe to ignore, as Raft resends what a peer missed.
+// Dispatch sends msg to the peer in msg.To. Messages addressed to selfID are ignored.
 func (t *gRPCOutboundTransport) Dispatch(ctx context.Context, msg *raftpb.RaftMessage) error {
 	to := core.ServerID(msg.GetTo())
 	if to == t.selfID {
@@ -92,7 +82,7 @@ func (t *gRPCOutboundTransport) Dispatch(ctx context.Context, msg *raftpb.RaftMe
 	return err
 }
 
-// Close closes every peer connection, returning all failures rather than stopping at the first.
+// Close closes all peer connections.
 func (t *gRPCOutboundTransport) Close() error {
 	var closeErrors []error
 	for id, conn := range t.peers {
@@ -104,15 +94,14 @@ func (t *gRPCOutboundTransport) Close() error {
 	return errors.Join(closeErrors...)
 }
 
-// GRPCTransport puts both halves behind one value, so a Server can be handed a single raft.Transport
+// GRPCTransport implements raft.Transport over gRPC.
 type GRPCTransport struct {
 	*gRPCInboundTransport
 	*gRPCOutboundTransport
 }
 
-// NewGRPCTransport builds both halves of the transport for the server identified by selfID. See
-// NewGRPCInboundTransport and NewGRPCOutboundTransport for what the arguments mean. The gRPC server still has to be
-// served on a listener before any peer can reach this one.
+// NewGRPCTransport creates a GRPCTransport for selfID with connections to the given peer addresses.
+// The embedded gRPC server must still be started on a listener before peers can send messages.
 func NewGRPCTransport(
 	selfID core.ServerID,
 	inboundChannelSize int,
@@ -129,8 +118,7 @@ func NewGRPCTransport(
 	}, nil
 }
 
-// Close stops serving peers and closes every connection to them. It is spelled out rather than promoted, as otherwise
-// only the outbound half would be closed and the gRPC server would keep running.
+// Close stops the gRPC server and closes all outbound peer connections.
 func (t *GRPCTransport) Close() error {
 	t.grpcServer.Stop()
 
