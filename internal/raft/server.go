@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/IvanObreshkov/raft-lease-guard/internal/raft/core"
+	raftpb "github.com/IvanObreshkov/raft-lease-guard/internal/raft/proto"
 )
 
 // Server is the I/O shell around core.Raft: it owns the clock, the transport, and the single goroutine that feeds events
@@ -30,7 +31,33 @@ func (s *Server) mainLoop(ctx context.Context) {
 	for {
 		select {
 		case <-ticker.C:
-			s.Raft.Transition(core.Tick{})
+			// TODO: We should have a way to reset the timer
+			//  and to exec the IOOps
+			ioOps := s.Raft.Transition(core.Tick{})
+			for _, op := range ioOps {
+				switch op := op.(type) {
+				case core.PersistState:
+					persist(op.State)
+				case core.ResetElectionTimer:
+					ticker.Reset()
+					// Basically pattern match by the type of RPC
+				case core.SendRPC{
+					RequestVote
+				}:
+
+					//TODO: I have to pattern match by the type of RaftState because if State=Candidate
+					// we should send a RequestVote to all peers
+					if s.Raft.State.(type) == Candidate:
+						for _, peer := range s.Transport
+						s.Transport.Dispatch(context.Background(), &raftpb.RaftMessage{
+							From:    s.Raft.SelfID,
+							To:      peerID,
+							Term:    s.Raft.State.CurrentTerm,
+							Payload: raftpb.RequestVoteRequest{...},
+						})
+				case core.SendRPC{AppendEntries}:
+				}
+			}
 		case message := <-s.Transport.Inbound():
 			s.Raft.Transition(core.MessageReceived{Message: message})
 		case <-ctx.Done():
