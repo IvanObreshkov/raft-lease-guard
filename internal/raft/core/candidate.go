@@ -13,6 +13,8 @@ type Candidate struct {
 
 func (*Candidate) isRaftState() {}
 
+// TODO: Add CandidateNextState here similar ot follower.go
+
 // transition is the Candidates box of Figure 2 from the [Raft paper](https://raft.github.io/raft.pdf).
 func (c *Candidate) transition(r *Raft, event Event) (RaftState, []IOOp) {
 	return c, nil

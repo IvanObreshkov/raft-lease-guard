@@ -56,6 +56,7 @@ func (st *Follower) transition(r *Raft, event Event) (FollowerNextState, []IOOp)
 		}
 
 		return newCandidate(persisted, st.RaftVolatileState, r.SelfID), ioOps
+
 	case MessageReceived:
 		switch payload := ev.Message.Payload.(type) {
 		case *raftpb.RaftMessage_RequestVote:
@@ -86,13 +87,16 @@ func (st *Follower) transition(r *Raft, event Event) (FollowerNextState, []IOOp)
 			}
 
 			return st, []IOOp{requestVoteResponse(r.SelfID, ev.Message.From, st.CurrentTerm, false)}
-		case *raftpb.RaftMessage_AppendEntries:
-			_ = payload.AppendEntries
-		case *raftpb.RaftMessage_RequestVoteResponse, *raftpb.RaftMessage_AppendEntriesResponse:
-			// Ignore stale responses.
-		}
 
+		case *raftpb.RaftMessage_AppendEntries:
+			// TODO: Impl when we get to Log Replication
+			_ = payload.AppendEntries
+
+		case *raftpb.RaftMessage_RequestVoteResponse, *raftpb.RaftMessage_AppendEntriesResponse:
+			// Ignore late responses delayed by the network after this server stepped down from Candidate or Leader.
+		}
 	}
+
 	return st, nil
 }
 

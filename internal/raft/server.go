@@ -15,7 +15,7 @@ type ServerConfig struct {
 	HeartbeatTimeout   time.Duration
 }
 
-// Server runs a Raft node over a Transport.
+// Server runs a Raft node over Transport.
 type Server struct {
 	raft               core.Raft
 	electionTimeoutMin time.Duration
