@@ -33,13 +33,13 @@ func (s ServerSet) Contains(id ServerID) bool {
 	return ok
 }
 
-// ServerState is the state of a server at any given point: Follower, Candidate, or Leader, as per Section 5.1 from the
-// [Raft paper](https://raft.github.io/raft.pdf). The set of variants is closed to this package, and the marker method
-// has a pointer receiver, so only *Follower, *Candidate, and *Leader satisfy it.
+// RaftState is the complete state of a Raft server at any given point: *Follower, *Candidate, or *Leader, as per
+// Section 5.1 and Figure 2 from the [Raft paper](https://raft.github.io/raft.pdf). The set of variants is closed to
+// this package, and the marker method has a pointer receiver, so only *Follower, *Candidate, and *Leader satisfy it.
 //
 //sumtype:decl
-type ServerState interface {
-	isServerState()
+type RaftState interface {
+	isRaftState()
 }
 
 // raftVolatileStateLeader is the non-persisted state of a Leader Raft server, it is reinitialized after an election
@@ -55,10 +55,12 @@ type raftVolatileStateLeader struct {
 // Leader is the server that handles client requests and replicates the log, as per Section 5.1 from the
 // [Raft paper](https://raft.github.io/raft.pdf).
 type Leader struct {
+	RaftPersistedState
+	RaftVolatileState
 	raftVolatileStateLeader
 }
 
-func (*Leader) isServerState() {}
+func (*Leader) isRaftState() {}
 
 // Event is one input to the state machine: a message that arrived from another server, or one tick of the clock. The
 // set of variants is closed to this package, so a type switch in Transition covers every input there is.
@@ -83,8 +85,22 @@ type Tick struct{}
 
 func (Tick) isEvent() {}
 
-type transitionResult struct {
-	NewServerState ServerState
-	ToBePersisted  RaftPersistedState
-	ToBeExec       IOOp[]
+type IOOp interface {
+	isIOOp()
 }
+
+type SendRPC struct {
+	Message *raftpb.RaftMessage
+}
+
+func (SendRPC) isIOOp() {}
+
+type PersistState struct {
+	State RaftPersistedState
+}
+
+func (PersistState) isIOOp() {}
+
+type ResetElectionTimer struct{}
+
+func (ResetElectionTimer) isIOOp() {}
